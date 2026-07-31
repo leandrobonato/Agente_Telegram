@@ -1,0 +1,17 @@
+# n8n - dados locais de execução (nunca versionar: pode conter credenciais/segredos)
+.n8n/
+n8n_data/
+.env
+
+# Docker
+postgres_data/
+
+# Node.js (caso rode via npx/npm)
+node_modules/
+
+# Logs
+*.log
+
+# Sistema
+.DS_Store
+Thumbs.db

@@ -1,0 +1,698 @@
+{
+  "name": "Agente Unificado do Telegram",
+  "nodes": [
+    {
+      "id": "nvz69a1lm",
+      "name": "Nota - Entrada",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -200,
+        -80
+      ],
+      "parameters": {
+        "width": 380,
+        "height": 260,
+        "content": "## 1. Entrada e Classificação\n\nO Telegram Trigger recebe qualquer mensagem do bot.\nUm nó Code classifica a intenção do usuário por palavras-chave\n(e-mail, planilha/drive, código ou geral) e o Switch roteia\npara o agente especializado correspondente."
+      }
+    },
+    {
+      "id": "nywwpmm4f",
+      "name": "Nota - Agentes",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        700,
+        -320
+      ],
+      "parameters": {
+        "width": 900,
+        "height": 340,
+        "content": "## 2. Agentes Especializados\n\nCada agente tem seu próprio modelo de linguagem (Gemini) e memória\npersistente em PostgreSQL (uma sessão por chat_id do Telegram).\nO agente de E-mail usa ferramentas do Gmail; o agente de Workspace\nusa Google Sheets e Google Drive; o agente Geral conversa livremente,\nsem ferramentas externas."
+      }
+    },
+    {
+      "id": "nblgmdona",
+      "name": "Nota - Codigo e Saida",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        700,
+        780
+      ],
+      "parameters": {
+        "width": 900,
+        "height": 300,
+        "content": "## 3. Execução de Código e Resposta\n\nPedidos de código caem no nó Code (Python, sandbox Pyodide do n8n).\nTodas as respostas convergem no Merge, são formatadas em\n\"Formatar Resposta\" e enviadas de volta ao usuário pelo\nTelegram (Saída).\n\n⚠️ Produção: restrinja a execução de código a uma lista de\nchat_ids autorizados (ver docs/DOCUMENTACAO.md)."
+      }
+    },
+    {
+      "id": "nzctnn41t",
+      "name": "Telegram (Entrada)",
+      "type": "n8n-nodes-base.telegramTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -200,
+        300
+      ],
+      "parameters": {
+        "updates": [
+          "message"
+        ],
+        "additionalFields": {}
+      },
+      "credentials": {
+        "telegramApi": {
+          "id": "TELEGRAM_CREDENTIAL_ID",
+          "name": "Telegram Bot - Agente Executivo"
+        }
+      }
+    },
+    {
+      "id": "no5qai8h8",
+      "name": "Classificar Intenção",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        40,
+        300
+      ],
+      "parameters": {
+        "language": "javaScript",
+        "jsCode": "const texto = ($json.message?.text || '').toLowerCase();\nconst chatId = $json.message?.chat?.id;\nconst nome = $json.message?.chat?.first_name || '';\n\nlet categoria = 'geral';\n\nconst padroesEmail = /\\b(e-?mail|gmail|enviar mensagem|caixa de entrada|inbox)\\b/;\nconst padroesWorkspace = /\\b(planilha|sheet|drive|arquivo|pasta|google docs)\\b/;\nconst padroesCodigo = /\\b(c[oó]digo|python|script|calcul[ae]|execut[ae])\\b/;\n\nif (padroesEmail.test(texto)) categoria = 'email';\nelse if (padroesWorkspace.test(texto)) categoria = 'workspace';\nelse if (padroesCodigo.test(texto)) categoria = 'codigo';\n\nreturn [{\n  json: {\n    ...$json,\n    categoria,\n    chatId,\n    nome,\n    texto: $json.message?.text || '',\n  },\n}];"
+      }
+    },
+    {
+      "id": "nrp3e0q8j",
+      "name": "Rotear por Categoria",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3,
+      "position": [
+        280,
+        300
+      ],
+      "parameters": {
+        "mode": "expression",
+        "output": "all",
+        "numberOutputs": 4,
+        "rules": {},
+        "options": {},
+        "outputKey": "={{ ['email','workspace','codigo','geral'].indexOf($json.categoria) }}"
+      }
+    },
+    {
+      "id": "ni747me6f",
+      "name": "Gmail - Enviar (Tool)",
+      "type": "n8n-nodes-base.gmailTool",
+      "typeVersion": 2.1,
+      "position": [
+        700,
+        -260
+      ],
+      "parameters": {
+        "resource": "message",
+        "operation": "send",
+        "sendTo": "={{ $fromAI(\"destinatario\", \"endereço de e-mail do destinatário\") }}",
+        "subject": "={{ $fromAI(\"assunto\", \"assunto do e-mail\") }}",
+        "message": "={{ $fromAI(\"corpo\", \"corpo do e-mail em texto\") }}",
+        "options": {}
+      },
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "GMAIL_CREDENTIAL_ID",
+          "name": "Gmail - Agente Executivo"
+        }
+      }
+    },
+    {
+      "id": "nr37avmql",
+      "name": "Gmail - Buscar (Tool)",
+      "type": "n8n-nodes-base.gmailTool",
+      "typeVersion": 2.1,
+      "position": [
+        700,
+        -140
+      ],
+      "parameters": {
+        "resource": "message",
+        "operation": "getAll",
+        "returnAll": false,
+        "limit": "={{ $fromAI(\"quantidade\", \"quantidade de e-mails a buscar\", \"number\") || 5 }}",
+        "filters": {
+          "q": "={{ $fromAI(\"consulta\", \"filtro de busca no formato de pesquisa do Gmail, ex: from:fulano assunto:teste\") }}"
+        }
+      },
+      "credentials": {
+        "gmailOAuth2": {
+          "id": "GMAIL_CREDENTIAL_ID",
+          "name": "Gmail - Agente Executivo"
+        }
+      }
+    },
+    {
+      "id": "ni8n19y8m",
+      "name": "Gemini (E-mail)",
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1,
+      "position": [
+        700,
+        0
+      ],
+      "parameters": {
+        "modelName": "models/gemini-2.0-flash"
+      },
+      "credentials": {
+        "googlePalmApi": {
+          "id": "GEMINI_CREDENTIAL_ID",
+          "name": "Google Gemini - Agente Executivo"
+        }
+      }
+    },
+    {
+      "id": "nxd2azldl",
+      "name": "Memória Postgres (E-mail)",
+      "type": "@n8n/n8n-nodes-langchain.memoryPostgresChat",
+      "typeVersion": 1.3,
+      "position": [
+        700,
+        120
+      ],
+      "parameters": {
+        "sessionIdType": "customKey",
+        "sessionKey": "={{ \"email-\" + $json.chatId }}",
+        "contextWindowLength": 15
+      },
+      "credentials": {
+        "postgres": {
+          "id": "POSTGRES_CREDENTIAL_ID",
+          "name": "Postgres - Memória do Agente"
+        }
+      }
+    },
+    {
+      "id": "ncbi1gvjb",
+      "name": "Agente de E-mail",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 1.7,
+      "position": [
+        960,
+        -60
+      ],
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $json.texto }}",
+        "options": {
+          "systemMessage": "Você é um assistente de e-mail dentro de um bot do Telegram. Ajude {{ $json.nome }} a ler, buscar e enviar e-mails pelo Gmail de forma rápida e clara. Use as ferramentas Gmail - Enviar e Gmail - Buscar quando apropriado. Nunca envie um e-mail sem confirmar destinatário e assunto com o usuário antes."
+        }
+      }
+    },
+    {
+      "id": "nhk6f22tc",
+      "name": "Google Sheets (Tool)",
+      "type": "n8n-nodes-base.googleSheetsTool",
+      "typeVersion": 4.5,
+      "position": [
+        700,
+        260
+      ],
+      "parameters": {
+        "resource": "sheet",
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "value": "={{ $fromAI(\"planilha_id\", \"ID ou URL da planilha do Google Sheets\") }}",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "={{ $fromAI(\"aba\", \"nome da aba a ser lida\") || \"Sheet1\" }}",
+          "mode": "name"
+        },
+        "options": {}
+      },
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "GOOGLE_SHEETS_CREDENTIAL_ID",
+          "name": "Google Sheets - Agente Executivo"
+        }
+      }
+    },
+    {
+      "id": "nmt0mszsg",
+      "name": "Google Drive (Tool)",
+      "type": "n8n-nodes-base.googleDriveTool",
+      "typeVersion": 3,
+      "position": [
+        700,
+        380
+      ],
+      "parameters": {
+        "resource": "fileFolder",
+        "operation": "search",
+        "queryString": "={{ $fromAI(\"busca\", \"termo de busca do nome do arquivo ou pasta\") }}",
+        "filter": {},
+        "options": {}
+      },
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "GOOGLE_DRIVE_CREDENTIAL_ID",
+          "name": "Google Drive - Agente Executivo"
+        }
+      }
+    },
+    {
+      "id": "n1ly8hklz",
+      "name": "Gemini (Workspace)",
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1,
+      "position": [
+        700,
+        500
+      ],
+      "parameters": {
+        "modelName": "models/gemini-2.0-flash"
+      },
+      "credentials": {
+        "googlePalmApi": {
+          "id": "GEMINI_CREDENTIAL_ID",
+          "name": "Google Gemini - Agente Executivo"
+        }
+      }
+    },
+    {
+      "id": "n32cs62v1",
+      "name": "Memória Postgres (Workspace)",
+      "type": "@n8n/n8n-nodes-langchain.memoryPostgresChat",
+      "typeVersion": 1.3,
+      "position": [
+        700,
+        620
+      ],
+      "parameters": {
+        "sessionIdType": "customKey",
+        "sessionKey": "={{ \"workspace-\" + $json.chatId }}",
+        "contextWindowLength": 15
+      },
+      "credentials": {
+        "postgres": {
+          "id": "POSTGRES_CREDENTIAL_ID",
+          "name": "Postgres - Memória do Agente"
+        }
+      }
+    },
+    {
+      "id": "njgnj2cj7",
+      "name": "Agente Google Workspace",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 1.7,
+      "position": [
+        960,
+        380
+      ],
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $json.texto }}",
+        "options": {
+          "systemMessage": "Você é um assistente de produtividade dentro de um bot do Telegram. Ajude {{ $json.nome }} a consultar dados de planilhas do Google Sheets e navegar em arquivos e pastas do Google Drive. Apresente os dados de forma clara e resumida, nunca despeje tabelas inteiras sem necessidade."
+        }
+      }
+    },
+    {
+      "id": "n7nngz9s9",
+      "name": "Executor de Código (Python)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        960,
+        760
+      ],
+      "parameters": {
+        "language": "python",
+        "pythonCode": "# Sandbox Pyodide nativo do n8n — sem acesso a filesystem/rede do host.\n# Suporta apenas expressões e cálculos simples enviados no texto da mensagem.\nimport re\n\ntexto = _input.first().json.get('texto', '')\nmatch = re.search(r'[-+*/0-9().\\s]{3,}', texto)\n\nif match:\n    try:\n        resultado = eval(match.group(0), {\"__builtins__\": {}}, {})\n    except Exception as e:\n        resultado = f\"Não consegui calcular isso: {e}\"\nelse:\n    resultado = \"Envie uma expressão numérica para eu calcular, ex: '(15 * 3) + 7'.\"\n\nreturn [{\"json\": {\"resposta\": str(resultado)}}]"
+      }
+    },
+    {
+      "id": "n8ovef8t2",
+      "name": "Gemini (Geral)",
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1,
+      "position": [
+        700,
+        900
+      ],
+      "parameters": {
+        "modelName": "models/gemini-2.0-flash"
+      },
+      "credentials": {
+        "googlePalmApi": {
+          "id": "GEMINI_CREDENTIAL_ID",
+          "name": "Google Gemini - Agente Executivo"
+        }
+      }
+    },
+    {
+      "id": "naeerxr2u",
+      "name": "Memória Postgres (Geral)",
+      "type": "@n8n/n8n-nodes-langchain.memoryPostgresChat",
+      "typeVersion": 1.3,
+      "position": [
+        700,
+        1020
+      ],
+      "parameters": {
+        "sessionIdType": "customKey",
+        "sessionKey": "={{ \"geral-\" + $json.chatId }}",
+        "contextWindowLength": 15
+      },
+      "credentials": {
+        "postgres": {
+          "id": "POSTGRES_CREDENTIAL_ID",
+          "name": "Postgres - Memória do Agente"
+        }
+      }
+    },
+    {
+      "id": "ns41wp6l7",
+      "name": "Agente Geral",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 1.7,
+      "position": [
+        960,
+        960
+      ],
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $json.texto }}",
+        "options": {
+          "systemMessage": "Você é o Agente Executivo, um assistente pessoal em português dentro do Telegram. Converse com {{ $json.nome }} de forma útil, direta e simpática. Se perceber que o pedido é sobre e-mail, planilhas/Drive ou execução de código, oriente o usuário a mencionar isso explicitamente para ser roteado ao especialista correto."
+        }
+      }
+    },
+    {
+      "id": "n4k0ftb77",
+      "name": "Unir Respostas",
+      "type": "n8n-nodes-base.merge",
+      "typeVersion": 3,
+      "position": [
+        1240,
+        380
+      ],
+      "parameters": {
+        "numberInputs": 4
+      }
+    },
+    {
+      "id": "noobj7qqq",
+      "name": "Formatar Resposta",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        1460,
+        380
+      ],
+      "parameters": {
+        "mode": "manual",
+        "assignments": {
+          "assignments": [
+            {
+              "id": "nwl5w308y",
+              "name": "chat_id",
+              "type": "number",
+              "value": "={{ $('Classificar Intenção').item.json.chatId }}"
+            },
+            {
+              "id": "nqqg934o6",
+              "name": "texto_resposta",
+              "type": "string",
+              "value": "={{ $json.output || $json.resposta || $json.text }}"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "njk6jyatz",
+      "name": "Telegram (Saída)",
+      "type": "n8n-nodes-base.telegram",
+      "typeVersion": 1.2,
+      "position": [
+        1680,
+        380
+      ],
+      "parameters": {
+        "chatId": "={{ $json.chat_id }}",
+        "text": "={{ $json.texto_resposta }}",
+        "additionalFields": {
+          "parse_mode": "Markdown"
+        }
+      },
+      "credentials": {
+        "telegramApi": {
+          "id": "TELEGRAM_CREDENTIAL_ID",
+          "name": "Telegram Bot - Agente Executivo"
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Telegram (Entrada)": {
+      "main": [
+        [
+          {
+            "node": "Classificar Intenção",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Classificar Intenção": {
+      "main": [
+        [
+          {
+            "node": "Rotear por Categoria",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Rotear por Categoria": {
+      "main": [
+        [
+          {
+            "node": "Agente de E-mail",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Agente Google Workspace",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Executor de Código (Python)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Agente Geral",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gmail - Enviar (Tool)": {
+      "ai_tool": [
+        [
+          {
+            "node": "Agente de E-mail",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gmail - Buscar (Tool)": {
+      "ai_tool": [
+        [
+          {
+            "node": "Agente de E-mail",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gemini (E-mail)": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Agente de E-mail",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Memória Postgres (E-mail)": {
+      "ai_memory": [
+        [
+          {
+            "node": "Agente de E-mail",
+            "type": "ai_memory",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Sheets (Tool)": {
+      "ai_tool": [
+        [
+          {
+            "node": "Agente Google Workspace",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Drive (Tool)": {
+      "ai_tool": [
+        [
+          {
+            "node": "Agente Google Workspace",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gemini (Workspace)": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Agente Google Workspace",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Memória Postgres (Workspace)": {
+      "ai_memory": [
+        [
+          {
+            "node": "Agente Google Workspace",
+            "type": "ai_memory",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gemini (Geral)": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Agente Geral",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Memória Postgres (Geral)": {
+      "ai_memory": [
+        [
+          {
+            "node": "Agente Geral",
+            "type": "ai_memory",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Agente de E-mail": {
+      "main": [
+        [
+          {
+            "node": "Unir Respostas",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Agente Google Workspace": {
+      "main": [
+        [
+          {
+            "node": "Unir Respostas",
+            "type": "main",
+            "index": 1
+          }
+        ]
+      ]
+    },
+    "Executor de Código (Python)": {
+      "main": [
+        [
+          {
+            "node": "Unir Respostas",
+            "type": "main",
+            "index": 2
+          }
+        ]
+      ]
+    },
+    "Agente Geral": {
+      "main": [
+        [
+          {
+            "node": "Unir Respostas",
+            "type": "main",
+            "index": 3
+          }
+        ]
+      ]
+    },
+    "Unir Respostas": {
+      "main": [
+        [
+          {
+            "node": "Formatar Resposta",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Formatar Resposta": {
+      "main": [
+        [
+          {
+            "node": "Telegram (Saída)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false
+  }
+}
